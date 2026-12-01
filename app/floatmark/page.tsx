@@ -21,6 +21,7 @@ import { checkFallbackTrigger, incrementTurnCount, resetFallbackCounters } from 
 import { generateFloatmarkMemory } from "@/lib/floatmark-generator";
 import { runFallbackSettlement } from "@/lib/floatmark-fallback-settlement";
 import { runDeepReview } from "@/lib/floatmark-deep-review";
+import { previewReverseMigration, migrateFloatmarkMemoriesToNative } from "@/lib/floatmark-reverse-migration";
 import { hydrateKvDb } from "@/lib/kv-db";
 
 export default function FloatmarkHearthPage() {
@@ -278,6 +279,33 @@ export default function FloatmarkHearthPage() {
         loadMemoryIndex(selectedId).then(setEntries);
     }
 
+    async function handleReverseMigrate() {
+        const config = loadFloatmarkRepoConfig(selectedId);
+        if (!config || !config.token) return appendLog("请先保存配置");
+
+        appendLog("统计可反向迁移的记忆数量中…");
+        const preview = await previewReverseMigration(selectedId);
+        if (preview.eligibleCount === 0) {
+            appendLog(`没有可反向迁移的记忆（已排除 ${preview.excludedCount} 条迁移/整理类记忆）。`);
+            return;
+        }
+        const confirmed = window.confirm(
+            `将把浮痕期间新产生的 ${preview.eligibleCount} 条记忆（不含迁移/整理类）复制一份写回原生长期/核心记忆。\n\n`
+            + `浮痕仓库数据不会被删除，这只是复制。确认开始？`
+        );
+        if (!confirmed) return appendLog("已取消反向迁移。");
+
+        appendLog(`开始反向迁移，共 ${preview.eligibleCount} 条…`);
+        const result = await migrateFloatmarkMemoriesToNative(config, (done, total) => {
+            if (done % 5 === 0 || done === total) appendLog(`反向迁移进度 ${done}/${total}`);
+        });
+        if (result.ok) {
+            appendLog(`反向迁移完成，共 ${result.migratedCount} 条（浮痕仓库数据保持不变）`);
+        } else {
+            appendLog("反向迁移失败: " + result.error);
+        }
+    }
+
     function rankedEntries(): RankedMemory[] {
         return rankByActivation(entries);
     }
@@ -425,6 +453,11 @@ export default function FloatmarkHearthPage() {
                 <button onClick={handleDeepReview} style={{ ...btnStyle, background: "#4a3a5a" }}>深度整理（可选）</button>
                 <button onClick={handleResetRecalledAt} style={{ ...btnStyle, background: "#3a4a4a" }}>
                     修复旧测试数据的唤醒时间
+                </button>
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                <button onClick={handleReverseMigrate} style={{ ...btnStyle, background: "#5a2a3a" }}>
+                    反向迁移到原生记忆
                 </button>
             </div>
 
