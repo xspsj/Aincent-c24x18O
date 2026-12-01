@@ -20,6 +20,7 @@ import { rankByActivation, resetRecalledAtToNow, type RankedMemory } from "@/lib
 import { checkFallbackTrigger, incrementTurnCount, resetFallbackCounters } from "@/lib/floatmark-fallback";
 import { generateFloatmarkMemory } from "@/lib/floatmark-generator";
 import { runFallbackSettlement } from "@/lib/floatmark-fallback-settlement";
+import { runDeepReview } from "@/lib/floatmark-deep-review";
 import { hydrateKvDb } from "@/lib/kv-db";
 
 export default function FloatmarkHearthPage() {
@@ -201,6 +202,69 @@ export default function FloatmarkHearthPage() {
         }
     }
 
+    async function handleDeepReview() {
+        const character = characters.find(c => c.id === selectedId);
+        const config = loadFloatmarkRepoConfig(selectedId);
+        if (!character) return appendLog("请先选择角色");
+        if (!config || !config.token) return appendLog("请先保存配置");
+        if (entries.length === 0) return appendLog("当前没有记忆可供回顾，请先迁移或积累一些记忆");
+
+        const confirmed = window.confirm(
+            `将让 ${character.name} 通读全部 ${entries.length} 条记忆，提炼出几条认知作为新增记忆写入仓库。\n\n`
+            + `这不会覆盖或删除任何现有记忆，只是新增。确认开始？`
+        );
+        if (!confirmed) return appendLog("已取消深度整理。");
+
+        appendLog(`开始深度整理，通读 ${entries.length} 条记忆中…`);
+        const result = await runDeepReview(character, entries);
+        if (!result.ok) {
+            appendLog("深度整理失败: " + result.error);
+            return;
+        }
+        if (result.memories.length === 0) {
+            appendLog("模型没有提炼出任何认知（可能记忆数量太少或内容过于零散）。");
+            return;
+        }
+
+        appendLog(`提炼出 ${result.memories.length} 条认知，逐条推送中…`);
+        let pushed = 0;
+        for (const reviewed of result.memories) {
+            const now = Date.now();
+            const id = "mem_review_" + now.toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+            const indexEntry: FloatmarkIndexEntry = {
+                id,
+                createdAt: now,
+                type: "core",
+                importance: reviewed.importance,
+                emotionIntensity: reviewed.emotionIntensity,
+                emotionLock: reviewed.emotionIntensity >= 7.5,
+                accessCount: 0,
+                lastRecalledAt: now,
+                tags: reviewed.tags,
+                relatedTo: [],
+                trigger: "review",
+                summary: reviewed.content.slice(0, 40) + (reviewed.content.length > 40 ? "…" : ""),
+            };
+            const memory: FloatmarkMemory = {
+                id,
+                createdAt: now,
+                type: "core",
+                content: reviewed.content,
+                reflection: reviewed.reflection,
+                trigger: "review",
+                sourceEvent: "deep_review",
+            };
+            const pushResult = await pushNewMemory(config, indexEntry, memory, "浮痕深度整理");
+            if (pushResult.ok) {
+                pushed += 1;
+            } else {
+                appendLog(`第 ${pushed + 1} 条推送失败: ${pushResult.error}`);
+            }
+        }
+        appendLog(`深度整理完成，成功推送 ${pushed}/${result.memories.length} 条认知。`);
+        loadMemoryIndex(selectedId).then(setEntries);
+    }
+
     function rankedEntries(): RankedMemory[] {
         return rankByActivation(entries);
     }
@@ -345,6 +409,7 @@ export default function FloatmarkHearthPage() {
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
                 <button onClick={handleMigrate} style={{ ...btnStyle, background: "#5a4a2a" }}>迁移现有记忆</button>
+                <button onClick={handleDeepReview} style={{ ...btnStyle, background: "#4a3a5a" }}>深度整理（可选）</button>
                 <button onClick={handleResetRecalledAt} style={{ ...btnStyle, background: "#3a4a4a" }}>
                     修复旧测试数据的唤醒时间
                 </button>
