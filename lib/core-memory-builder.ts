@@ -11,6 +11,7 @@ import {
 } from "./memory-storage";
 import { resolveAuxiliaryApiConfig } from "./settings-storage";
 import { simpleLLMCall } from "./api-helpers";
+import { isFloatmarkEnabledForCharacter } from "./floatmark-config-storage";
 
 const coreBuildingSet = new Set<string>();
 
@@ -146,6 +147,9 @@ export async function maybeRunCoreMemoryPipeline(
 ): Promise<void> {
     const config = loadMemoryConfig();
     if (!config.autoBuildCoreEnabled) return;
+    // 浮痕：同 memory-summarizer.ts 的跳过逻辑，启用浮痕的角色不走原生核心记忆
+    // 固化流水线，全局开关对其他角色不受影响。
+    if (isFloatmarkEnabledForCharacter(characterId)) return;
 
     const counter = getCoreMemoryCounter(characterId);
     if (counter < config.coreSummarizationInterval) return;

@@ -60,7 +60,7 @@ import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { maybeRunSummarization } from "./memory-summarizer";
-import { loadFloatmarkRepoConfig } from "./floatmark-config-storage";
+import { isFloatmarkEnabledForCharacter } from "./floatmark-config-storage";
 import { retrieveFloatmarkMemoriesForPrompt } from "./floatmark-prompt-source";
 import { prepareShortTermContext } from "./short-term-assembler";
 import { parseActionTags, dispatchActions } from "./action-parser";
@@ -1940,8 +1940,7 @@ export async function buildChatPromptMessages(
     // 从原生 memory-service 切换为浮痕本机缓存（按活跃度排序，预算沿用用户在
     // 「记忆设置」里已经配置好的 coreMemoryTokenBudget/longTermTokenBudget）。
     // 短期记忆（shortTermMemory，上面的 prepareShortTermContext）完全不受影响。
-    const floatmarkConfig = loadFloatmarkRepoConfig(character.id);
-    const floatmarkEnabled = floatmarkConfig?.enabled === true;
+    const floatmarkEnabled = isFloatmarkEnabledForCharacter(character.id);
 
     let longTermMemories = "";
     let coreMemories = "";

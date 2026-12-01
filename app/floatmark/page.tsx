@@ -113,6 +113,19 @@ export default function FloatmarkHearthPage() {
         const next = { ...existing, enabled: !existing.enabled, updatedAt: Date.now() };
         saveFloatmarkRepoConfig(next);
         appendLog(`${currentCharacterName()} 的浮痕接管已${next.enabled ? "启用" : "关闭"}`);
+
+        if (next.enabled) {
+            // 启用的瞬间自动拉一次仓库最新索引，确保本机缓存不是空的——否则刚启用时
+            // 角色聊天会表现得"两眼一抹黑"（memoryCore/memoryLongTerm 坑位读到空数据）。
+            appendLog("启用浮痕：自动拉取仓库最新索引中…");
+            const pullResult = await pullIndexIfNewer(next, 0);
+            if (pullResult.ok) {
+                appendLog(`自动拉取完成，本机缓存共 ${pullResult.pulledCount} 条记忆。`);
+                loadMemoryIndex(selectedId).then(setEntries);
+            } else {
+                appendLog("自动拉取失败（不影响启用本身，可以手动点「拉取同步」重试）: " + pullResult.error);
+            }
+        }
     }
 
     async function handlePushTestMemory() {

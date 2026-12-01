@@ -39,6 +39,12 @@ export function deleteFloatmarkRepoConfig(characterId: string): void {
     kvRemove(repoKeyFor(characterId));
 }
 
+/** 单个角色是否已启用浮痕接管——比每处单独写 loadFloatmarkRepoConfig(...)?.enabled 更直接，
+ *  供 chat-engine.ts / memory-summarizer.ts / core-memory-builder.ts 等多处判断点统一调用。 */
+export function isFloatmarkEnabledForCharacter(characterId: string): boolean {
+    return loadFloatmarkRepoConfig(characterId)?.enabled === true;
+}
+
 /** 列出所有已经配置过浮痕仓库的角色 id（不区分是否 enabled），用于设置页/选择页。 */
 export function listFloatmarkConfiguredCharacterIds(): string[] {
     return kvKeysWithPrefix(REPO_CONFIG_PREFIX).map(k => k.slice(REPO_CONFIG_PREFIX.length));

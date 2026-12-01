@@ -20,6 +20,7 @@ import { loadNativeTimeline, formatTimelineForSummarization, filterTimelineByAll
 import { generateEmbedding, resolveEmbeddingModel } from "./memory-embedding";
 import { simpleLLMCall } from "./api-helpers";
 import { maybeRunCoreMemoryPipeline } from "./core-memory-builder";
+import { isFloatmarkEnabledForCharacter } from "./floatmark-config-storage";
 
 /** Per-character lock to prevent concurrent summarization. */
 const summarizingSet = new Set<string>();
@@ -35,6 +36,10 @@ export async function maybeRunSummarization(
 ): Promise<void> {
     const config = loadMemoryConfig();
     if (!config.autoSummarizeEnabled) return;
+    // 浮痕：该角色启用了外部记忆接管时，原生自动总结流水线对它跳过——
+    // 浮痕走自己的兜底结算/自主触发机制，不需要原生这条流水线再并行跑一份，
+    // 避免两套记忆系统同时生产内容。全局开关本身不受影响，仍对其他角色生效。
+    if (isFloatmarkEnabledForCharacter(characterId)) return;
 
     const counter = getEventCounter(characterId);
     if (counter < config.summarizationEventInterval) return;
