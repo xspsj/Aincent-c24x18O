@@ -292,6 +292,17 @@ const RICH_PATTERNS: {
         }),
     },
     {
+        // [记忆触发] — 浮痕专属：角色觉得这一刻值得记住时输出，不产生任何可见气泡，
+        // 纯粹作为内部信号。只在该角色启用浮痕时，预设里才会出现这条指令说明
+        // （见 chat-engine.ts），未启用浮痕的角色不会输出这个标记。
+        regex: /\[记忆触发\]/,
+        build: () => ({
+            content: "",
+            mediaType: "tool_notice" as const,
+            mediaData: { label: "", customActionType: "floatmark_trigger" },
+        }),
+    },
+    {
         regex: new RegExp(`\\[表情包${C}([^\\]]+)\\]`),
         build: (m) => {
             const name = m[1].trim();

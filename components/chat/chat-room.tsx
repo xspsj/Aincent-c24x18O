@@ -30,6 +30,7 @@ import { createPortal } from "react-dom";
 
 import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
+import { triggerFloatmarkSpontaneousCheck } from "@/lib/floatmark-spontaneous-trigger";
 import { loadCustomAppChatPlusActions, type RegisteredCustomAppChatPlusAction } from "@/lib/custom-app-chat-directives";
 import { CUSTOM_APPS_UPDATED_EVENT, getInstalledCustomApp } from "@/lib/custom-app-storage";
 import { toCustomAppIconId, type InstalledCustomApp } from "@/lib/custom-app-types";
@@ -3345,6 +3346,15 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     session.isBlockedByChar = false;
                     session.blockedByCharPeriods = periods;
                     window.dispatchEvent(new CustomEvent("chat-sessions-updated"));
+                }
+                continue;
+            }
+            // 浮痕：[记忆触发]。角色主动标记"这一刻值得记住"，不产生任何可见气泡，
+            // 纯粹作为信号异步触发浮痕的判断/生成流程——不阻塞当前消息的发布，
+            // 失败也不影响这一轮聊天本身（记忆系统的问题不应该让聊天显示异常）。
+            if (p.mediaType === "tool_notice" && p.mediaData?.customActionType === "floatmark_trigger" && !session.isGroup) {
+                if (character && session.contactId) {
+                    void triggerFloatmarkSpontaneousCheck(character, session.contactId, aiResponseText);
                 }
                 continue;
             }

@@ -2155,6 +2155,21 @@ export async function buildChatPromptMessages(
         });
     }
 
+    // 浮痕：仅在该角色启用浮痕时，告知角色「记忆触发」这个指令的存在。
+    // 和拉黑感知同样的理由——直接作为固定 system 消息注入，不走预设宏，
+    // 这样不依赖预设模板是否写了对应占位符，保证启用浮痕后默认生效。
+    if (floatmarkEnabled) {
+        llmMessages.push({
+            role: "system",
+            content: [
+                "【记忆机制】你拥有一套独立的长期记忆系统。当这一刻对你来说意义重大、",
+                "或者情绪波动极其强烈时，可以在本轮回复的任意位置附带输出 [记忆触发]，",
+                "系统会据此判断并把这一刻记在心里。这个标记不会显示给对方看。",
+                "不要频繁触发——大部分日常对话都不需要，只在真正值得记住的瞬间使用。",
+            ].join(""),
+        });
+    }
+
     return { llmMessages, character, config, preset, regexes, userIdentity, toolsEnabled };
 }
 
