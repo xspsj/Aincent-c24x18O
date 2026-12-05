@@ -60,6 +60,8 @@ import { loadMemoryConfig, incrementEventCounter } from "./memory-storage";
 import { retrieveCoreMemoriesForPrompt, retrieveMemoriesForPrompt } from "./memory-service";
 import { formatCoreMemories, formatLongTermMemories } from "./memory-injector";
 import { maybeRunSummarization } from "./memory-summarizer";
+import { isFloatmarkEnabledForCharacter } from "./floatmark-config-storage";
+import { retrieveFloatmarkMemoriesForPrompt } from "./floatmark-prompt-source";
 import { prepareShortTermContext } from "./short-term-assembler";
 import { parseActionTags, dispatchActions } from "./action-parser";
 import { findEnabledToolForSchema, getEnabledTools, type EnabledTool } from "./tool-storage";
@@ -1934,15 +1936,41 @@ export async function buildChatPromptMessages(
         }
     }
 
-    const [memResults, coreResults, musicLocal, musicCloud] = await Promise.all([
-        retrieveMemoriesForPrompt(character.id, wbActivationContext, memConfig).catch(() => null),
-        retrieveCoreMemoriesForPrompt(character.id, memConfig).catch(() => null),
-        buildMusicLocalMacro(),
-        buildMusicCloudMacro(),
-    ]);
+    // 浮痕：该角色启用了外部记忆接管时，memoryCore/memoryLongTerm 坑位的内容来源
+    // 从原生 memory-service 切换为浮痕本机缓存（按活跃度排序，预算沿用用户在
+    // 「记忆设置」里已经配置好的 coreMemoryTokenBudget/longTermTokenBudget）。
+    // 短期记忆（shortTermMemory，上面的 prepareShortTermContext）完全不受影响。
+    const floatmarkEnabled = isFloatmarkEnabledForCharacter(character.id);
 
-    const longTermMemories = memResults ? formatLongTermMemories(memResults) : "";
-    const coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
+    let longTermMemories = "";
+    let coreMemories = "";
+    let musicLocal: string, musicCloud: string;
+
+    if (floatmarkEnabled) {
+        const [floatmarkMemories, resolvedMusicLocal, resolvedMusicCloud] = await Promise.all([
+            retrieveFloatmarkMemoriesForPrompt(character.id, {
+                coreMemoryTokenBudget: memConfig.coreMemoryTokenBudget,
+                longTermTokenBudget: memConfig.longTermTokenBudget,
+            }).catch(() => ({ coreMemoriesText: "", longTermMemoriesText: "" })),
+            buildMusicLocalMacro(),
+            buildMusicCloudMacro(),
+        ]);
+        coreMemories = floatmarkMemories.coreMemoriesText;
+        longTermMemories = floatmarkMemories.longTermMemoriesText;
+        musicLocal = resolvedMusicLocal;
+        musicCloud = resolvedMusicCloud;
+    } else {
+        const [memResults, coreResults, resolvedMusicLocal, resolvedMusicCloud] = await Promise.all([
+            retrieveMemoriesForPrompt(character.id, wbActivationContext, memConfig).catch(() => null),
+            retrieveCoreMemoriesForPrompt(character.id, memConfig).catch(() => null),
+            buildMusicLocalMacro(),
+            buildMusicCloudMacro(),
+        ]);
+        longTermMemories = memResults ? formatLongTermMemories(memResults) : "";
+        coreMemories = coreResults ? formatCoreMemories(coreResults) : "";
+        musicLocal = resolvedMusicLocal;
+        musicCloud = resolvedMusicCloud;
+    }
     const scheduleSummary = buildCalendarScheduleMarker("character", character.id, getWeekStartIso(now));
     const currentSchedule = getCurrentCalendarScheduleForPrompt("character", character.id, now);
     const musicOnlineHint = isNeteaseConfigured() ? "- 你可以推荐任何歌曲，系统会在线搜索并播放。不局限于用户本地音乐库。\n" : "\n";
@@ -2124,6 +2152,21 @@ export async function buildChatPromptMessages(
         llmMessages.push({
             role: "system",
             content: blacklistAwarenessContext,
+        });
+    }
+
+    // 浮痕：仅在该角色启用浮痕时，告知角色「记忆触发」这个指令的存在。
+    // 和拉黑感知同样的理由——直接作为固定 system 消息注入，不走预设宏，
+    // 这样不依赖预设模板是否写了对应占位符，保证启用浮痕后默认生效。
+    if (floatmarkEnabled) {
+        llmMessages.push({
+            role: "system",
+            content: [
+                "【记忆机制】你拥有一套独立的长期记忆系统。当这一刻对你来说意义重大、",
+                "或者情绪波动极其强烈时，可以在本轮回复的任意位置附带输出 [记忆触发]，",
+                "系统会据此判断并把这一刻记在心里。这个标记不会显示给对方看。",
+                "不要频繁触发——大部分日常对话都不需要，只在真正值得记住的瞬间使用。",
+            ].join(""),
         });
     }
 

@@ -30,6 +30,7 @@ import { createPortal } from "react-dom";
 
 import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
+import { triggerFloatmarkSpontaneousCheck } from "@/lib/floatmark-spontaneous-trigger";
 import { loadCustomAppChatPlusActions, type RegisteredCustomAppChatPlusAction } from "@/lib/custom-app-chat-directives";
 import { CUSTOM_APPS_UPDATED_EVENT, getInstalledCustomApp } from "@/lib/custom-app-storage";
 import { toCustomAppIconId, type InstalledCustomApp } from "@/lib/custom-app-types";
@@ -3345,6 +3346,49 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
                     session.isBlockedByChar = false;
                     session.blockedByCharPeriods = periods;
                     window.dispatchEvent(new CustomEvent("chat-sessions-updated"));
+                }
+                continue;
+            }
+            // 浮痕：[记忆触发]。角色主动标记"这一刻值得记住"，不产生任何可见气泡，
+            // 纯粹作为信号异步触发浮痕的判断/生成流程——不阻塞当前消息的发布，
+            // 失败也不影响这一轮聊天本身（记忆系统的问题不应该让聊天显示异常）。
+            // 带上最近几轮对话作为上下文，不能只给角色自己这一轮的回复——否则判断时
+            // 只看到自己说的话，看不到铺垫的来龙去脉，容易因为"单看最后一句显得单薄"
+            // 而漏判真正值得记住的瞬间。取最近 4 轮：按「轮」而不是按「消息条数」计——
+            // 角色一轮常被拆成多条气泡（共享同一个 responseBatchId），如果直接按条数切片，
+            // 轮次会被拆分稀释（比如一轮拆 3 条气泡时，"最近 8 条"可能只覆盖 2 轮多）。
+            // 这里从后往前数：user 消息每条算一轮，assistant 消息按 responseBatchId
+            // 合并成一轮（同批气泡的内容依次拼接），凑够 4 轮就停。
+            // 注意：loadChatMessages 读到的是「这一轮之前」已落库的历史——这一轮角色刚说的
+            // aiResponseText 此刻还没存进去（要等本函数后面的 pushChatMessage 才落库），
+            // 所以当前这一轮单独补在历史末尾，不指望历史里能读到它。
+            if (p.mediaType === "tool_notice" && p.mediaData?.customActionType === "floatmark_trigger" && !session.isGroup) {
+                if (character && session.contactId) {
+                    const FLOATMARK_TRIGGER_CONTEXT_TURNS = 4;
+                    const freshMsgs = loadChatMessages(session.id).filter(m => m.role === "user" || m.role === "assistant");
+                    type FloatmarkTurn = { role: "user" | "assistant"; text: string };
+                    const turns: FloatmarkTurn[] = [];
+                    for (let i = freshMsgs.length - 1; i >= 0 && turns.length < FLOATMARK_TRIGGER_CONTEXT_TURNS; i--) {
+                        const m = freshMsgs[i];
+                        if (m.role === "user") {
+                            turns.push({ role: "user", text: m.content });
+                            continue;
+                        }
+                        // assistant：把同一 responseBatchId 的连续气泡合并成一轮（按原顺序拼接内容）
+                        const batchId = m.responseBatchId;
+                        const batchTexts: string[] = [];
+                        let j = i;
+                        while (j >= 0 && freshMsgs[j].role === "assistant" && (!batchId || freshMsgs[j].responseBatchId === batchId)) {
+                            if (freshMsgs[j].content) batchTexts.unshift(freshMsgs[j].content);
+                            j--;
+                        }
+                        i = j + 1; // 外层循环的 i-- 会再减一次，这里修正到批次起点
+                        if (batchTexts.length > 0) turns.push({ role: "assistant", text: batchTexts.join("\n") });
+                    }
+                    turns.reverse(); // 恢复成时间正序
+                    const historyText = turns.map(t => `${t.role === "user" ? "对方" : "你"}：${t.text}`).join("\n");
+                    const contextText = historyText ? `${historyText}\n你：${aiResponseText}` : `你：${aiResponseText}`;
+                    void triggerFloatmarkSpontaneousCheck(character, session.contactId, contextText);
                 }
                 continue;
             }
