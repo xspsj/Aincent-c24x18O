@@ -3352,9 +3352,23 @@ export function ChatRoom({ session, onBack, onDeleted }: ChatRoomProps) {
             // 浮痕：[记忆触发]。角色主动标记"这一刻值得记住"，不产生任何可见气泡，
             // 纯粹作为信号异步触发浮痕的判断/生成流程——不阻塞当前消息的发布，
             // 失败也不影响这一轮聊天本身（记忆系统的问题不应该让聊天显示异常）。
+            // 带上最近几轮对话作为上下文，不能只给角色自己这一轮的回复——否则判断时
+            // 只看到自己说的话，看不到铺垫的来龙去脉，容易因为"单看最后一句显得单薄"
+            // 而漏判真正值得记住的瞬间。取最近 4 轮（user/assistant 各算一条，共最多 8 条）
+            // 按时间顺序拼接；轮次不够就有多少拼多少，不强求凑满。
             if (p.mediaType === "tool_notice" && p.mediaData?.customActionType === "floatmark_trigger" && !session.isGroup) {
                 if (character && session.contactId) {
-                    void triggerFloatmarkSpontaneousCheck(character, session.contactId, aiResponseText);
+                    const FLOATMARK_TRIGGER_CONTEXT_TURNS = 4;
+                    const freshMsgs = loadChatMessages(session.id);
+                    const recentTurnMsgs = freshMsgs
+                        .filter(m => m.role === "user" || m.role === "assistant")
+                        .slice(-FLOATMARK_TRIGGER_CONTEXT_TURNS * 2);
+                    const contextText = recentTurnMsgs.length > 0
+                        ? recentTurnMsgs
+                            .map(m => `${m.role === "user" ? "对方" : "你"}：${m.content}`)
+                            .join("\n")
+                        : aiResponseText;
+                    void triggerFloatmarkSpontaneousCheck(character, session.contactId, contextText);
                 }
                 continue;
             }
