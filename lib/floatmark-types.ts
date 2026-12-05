@@ -20,7 +20,21 @@ export type FloatmarkTrigger =
 // FloatmarkMemoryType 仅作为历史出身标记保留：迁移存量数据时记录它在原生系统里
 // 曾经是 core 还是 long_term，可用于给迁移时的初始 importance 一个参考，
 // 不参与任何运行时的衰减/排序逻辑。
-export type FloatmarkMemoryType = "core" | "long_term";
+//
+// "fact" 是第三种性质，和 core/long_term 不是平行的三选一——它是持续成立的属性
+// （生日、纪念日、忌口、偏好），不是"发生过的一件事"，不参与活跃度衰减/排序
+// （rankByActivation 的调用方要自行过滤掉 type==="fact" 的条目），emotionIntensity/
+// emotionLock/accessCount/lastRecalledAt 这些衰减相关字段对它无意义，写入时填占位值即可。
+export type FloatmarkMemoryType = "core" | "long_term" | "fact";
+
+/**
+ * 事实类记忆的子分类，仅当 type === "fact" 时有意义：
+ * - "constant"：恒定事实（生日、纪念日、籍贯），正常不会变。查重命中已有同主题记录时，
+ *   直接放弃本次写入，不覆盖——代码层面硬规则，不交给模型判断，避免误覆盖这类不该变的数据。
+ * - "preference"：可变偏好（忌口、喜欢的颜色、习惯），大概率稳定但可能因某次经历改变。
+ *   查重命中已有同主题记录时，要让模型判断"是确认旧偏好，还是发生了改变"，改变才覆盖。
+ */
+export type FloatmarkFactKind = "constant" | "preference";
 
 /**
  * index.json 里每条记忆的轻量元数据。
@@ -31,14 +45,16 @@ export type FloatmarkIndexEntry = {
     createdAt: number;             // 首次写入时间（ms epoch）
     type: FloatmarkMemoryType;
     importance: number;            // 0-10，写入时打的初始重要度
-    emotionIntensity: number;      // 0-10，情绪烈度（杏仁核权重）
-    emotionLock: boolean;          // true 时衰减速度按极长半衰期处理，不受一般衰减公式影响
-    accessCount: number;           // 被唤醒/命中的次数，用于频率强化
-    lastRecalledAt: number;        // 最近一次被唤醒的时间（ms epoch），初始等于 createdAt
+    emotionIntensity: number;      // 0-10，情绪烈度（杏仁核权重）；type==="fact" 时填 0 占位，无实际意义
+    emotionLock: boolean;          // true 时衰减速度按极长半衰期处理，不受一般衰减公式影响；type==="fact" 时填 false 占位
+    accessCount: number;           // 被唤醒/命中的次数，用于频率强化；type==="fact" 时填 0 占位
+    lastRecalledAt: number;        // 最近一次被唤醒的时间（ms epoch），初始等于 createdAt；type==="fact" 时填 createdAt 占位
     tags: string[];                // 用于关键词唤醒命中 + 3D 视图里的同标签连线
     relatedTo: string[];           // 显式关联的其它记忆 id，用于 3D 视图连线
     trigger: FloatmarkTrigger;
     summary: string;               // 一句话摘要，列表/3D 视图悬浮展示用，不需要拉完整文件
+    /** 仅 type === "fact" 时有值：区分恒定事实 / 可变偏好，决定查重命中后的覆盖策略（见 FloatmarkFactKind 定义） */
+    factKind?: FloatmarkFactKind;
 };
 
 /**
@@ -48,11 +64,13 @@ export type FloatmarkMemory = {
     id: string;
     createdAt: number;
     type: FloatmarkMemoryType;
-    content: string;               // 发生了什么（海马体式的事件记录）
-    reflection: string;             // 角色对这件事的主观认知/心境（可为空，迁移数据常为空）
+    content: string;               // 发生了什么（海马体式的事件记录）；type==="fact" 时是事实本身的客观描述
+    reflection: string;             // 角色对这件事的主观认知/心境（可为空，迁移数据常为空）；type==="fact" 时通常为空
     trigger: FloatmarkTrigger;
     sourceEvent?: string;           // 可选：来源场景，如 "chat" / "moments" / "offline"
     embedding?: number[];           // 可选：语义向量，按需加载，不进 index.json
+    /** 仅 type === "fact" 时有值，含义同 FloatmarkIndexEntry.factKind（索引与正文保持一致） */
+    factKind?: FloatmarkFactKind;
 };
 
 /**

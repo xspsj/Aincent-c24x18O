@@ -167,6 +167,50 @@ export default function FloatmarkHearthPage() {
         }
     }
 
+    async function handlePushTestFact(factKind: "constant" | "preference") {
+        const config = loadFloatmarkRepoConfig(selectedId);
+        if (!config || !config.token) return appendLog("请先保存配置");
+        const id = "mem_fact_" + Date.now().toString(36);
+        const now = Date.now();
+        const sampleContent = factKind === "constant"
+            ? "她的生日是 3 月 5 日。"
+            : "她不吃香菜，闻到味道就会皱眉。";
+        const entry: FloatmarkIndexEntry = {
+            id,
+            createdAt: now,
+            type: "fact",
+            // 衰减相关字段对事实记忆无意义，统一填占位值（见 floatmark-types.ts 字段注释）
+            importance: 0,
+            emotionIntensity: 0,
+            emotionLock: false,
+            accessCount: 0,
+            lastRecalledAt: now,
+            tags: factKind === "constant" ? ["生日"] : ["忌口"],
+            relatedTo: [],
+            trigger: "spontaneous",
+            summary: sampleContent,
+            factKind,
+        };
+        const memory: FloatmarkMemory = {
+            id,
+            createdAt: now,
+            type: "fact",
+            content: sampleContent,
+            reflection: "",
+            trigger: "spontaneous",
+            sourceEvent: "debug",
+            factKind,
+        };
+        appendLog(`推送测试事实记忆（${factKind === "constant" ? "恒定事实" : "可变偏好"}）中…`);
+        const result = await pushNewMemory(config, entry, memory, "浮痕壁炉测试·事实记忆");
+        if (result.ok) {
+            appendLog(`推送成功，当前索引共 ${result.pulledCount} 条`);
+            loadMemoryIndex(selectedId).then(setEntries);
+        } else {
+            appendLog("推送失败: " + result.error);
+        }
+    }
+
     async function handlePull() {
         const config = loadFloatmarkRepoConfig(selectedId);
         if (!config || !config.token) return appendLog("请先保存配置");
@@ -307,7 +351,13 @@ export default function FloatmarkHearthPage() {
     }
 
     function rankedEntries(): RankedMemory[] {
-        return rankByActivation(entries);
+        // 事实记忆（type==="fact"）不参与活跃度排序——见 floatmark-generator.ts
+        // pickCandidateMemories 的同一条原则，这里的展示列表与真实挑选逻辑保持一致。
+        return rankByActivation(entries.filter(e => e.type !== "fact"));
+    }
+
+    function factEntries(): FloatmarkIndexEntry[] {
+        return entries.filter(e => e.type === "fact");
     }
 
     function handleSimulateTurn() {
@@ -449,6 +499,14 @@ export default function FloatmarkHearthPage() {
                 <button onClick={handlePull} style={btnStyle}>拉取同步</button>
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+                <button onClick={() => handlePushTestFact("constant")} style={{ ...btnStyle, background: "#2a4a5a" }}>
+                    推送测试事实（恒定）
+                </button>
+                <button onClick={() => handlePushTestFact("preference")} style={{ ...btnStyle, background: "#2a4a5a" }}>
+                    推送测试事实（可变偏好）
+                </button>
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
                 <button onClick={handleMigrate} style={{ ...btnStyle, background: "#5a4a2a" }}>迁移现有记忆</button>
                 <button onClick={handleDeepReview} style={{ ...btnStyle, background: "#4a3a5a" }}>深度整理（可选）</button>
                 <button onClick={handleResetRecalledAt} style={{ ...btnStyle, background: "#3a4a4a" }}>
@@ -503,7 +561,27 @@ export default function FloatmarkHearthPage() {
             </div>
 
             <div style={{ marginTop: 16 }}>
-                <h2 style={{ fontSize: 13, color: "#aab0c2" }}>本机缓存索引 · 按活跃度排序（{entries.length} 条）</h2>
+                <h2 style={{ fontSize: 13, color: "#aab0c2" }}>事实记忆 · 不参与活跃度衰减（{factEntries().length} 条）</h2>
+                {factEntries().length === 0 && (
+                    <div style={{ fontSize: 11, color: "#8a90a2" }}>暂无，用上面的「推送测试事实」按钮试一条。</div>
+                )}
+                {factEntries().map(entry => (
+                    <div key={entry.id} style={{ padding: 8, border: "1px solid #2a2f3d", borderRadius: 8, marginTop: 6 }}>
+                        <div>{entry.summary}</div>
+                        <div style={{ fontSize: 11, color: "#8a90a2" }}>
+                            分类 <strong style={{ color: entry.factKind === "constant" ? "#9fb4ff" : "#d9b36c" }}>
+                                {entry.factKind === "constant" ? "恒定事实" : "可变偏好"}
+                            </strong> · 标签 {entry.tags.join("、") || "（无）"} · 触发 {entry.trigger}
+                        </div>
+                        <button onClick={() => handleViewBody(entry.id)} style={{ ...btnStyle, marginTop: 6, flex: "none", minHeight: 32 }}>
+                            查看正文
+                        </button>
+                    </div>
+                ))}
+            </div>
+
+            <div style={{ marginTop: 16 }}>
+                <h2 style={{ fontSize: 13, color: "#aab0c2" }}>本机缓存索引 · 按活跃度排序（{rankedEntries().length} 条）</h2>
                 {rankedEntries().map(({ entry, score }) => (
                     <div key={entry.id} style={{ padding: 8, border: "1px solid #2a2f3d", borderRadius: 8, marginTop: 6 }}>
                         <div>{entry.summary}</div>

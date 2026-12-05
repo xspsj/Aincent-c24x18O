@@ -50,12 +50,16 @@ const MAX_TOTAL_CANDIDATES = 10;
  * 候选关联记忆：活跃度最高的几条（最近常想到的）+ 标签命中新内容文本的几条
  * （可能相关但当前不活跃、已经沉下去的旧事），两路去重合并，封顶 10 条。
  * 只给 summary，不给完整正文，控制这次调用的体量。
+ *
+ * 事实类记忆（type === "fact"）不参与这里的挑选——它不衰减、没有"活跃度"这个
+ * 排序依据，混进活跃度排名没有意义；事实记忆的查重候选走独立的逻辑（见 6-5c）。
  */
 function pickCandidateMemories(allEntries: FloatmarkIndexEntry[], newContent: string): CandidateMemory[] {
-    const ranked = rankByActivation(allEntries).slice(0, ACTIVATION_CANDIDATE_COUNT);
+    const eventEntries = allEntries.filter(e => e.type !== "fact");
+    const ranked = rankByActivation(eventEntries).slice(0, ACTIVATION_CANDIDATE_COUNT);
     const activeIds = new Set(ranked.map(r => r.entry.id));
 
-    const tagMatched = allEntries
+    const tagMatched = eventEntries
         .filter(e => !activeIds.has(e.id))
         .filter(e => e.tags.some(tag => tag && newContent.includes(tag)))
         .slice(0, TAG_MATCH_CANDIDATE_COUNT);
