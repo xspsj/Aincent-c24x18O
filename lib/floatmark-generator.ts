@@ -36,6 +36,23 @@ export type GeneratedMemory = {
     emotionIntensity?: number;
     relatedMemoryIds?: string[];
     tags?: string[];
+    /** 独立于 shouldRecord 的另一个判断维度，没提取到事实时为 undefined */
+    fact?: ExtractedFact;
+};
+
+/**
+ * 从这段内容里顺带提取出的一条持续性事实（生日/纪念日/忌口/偏好），和
+ * "这件事值不值得记"是完全独立的判断维度——一段话可能同时命中事件记忆和
+ * 事实提取，也可能事件判断是 false 但事实命中（平淡地提一句"我不吃香菜"，
+ * 这事本身不够重要到记一条事件，但这个事实该记）。
+ *
+ * 只负责"提取"，不管这个事实是否已经存在于记忆库里——查重/覆盖逻辑在
+ * 6-5c 里由调用方接入，这里保持单一职责方便独立验证提取准不准。
+ */
+export type ExtractedFact = {
+    content: string;
+    factKind: "constant" | "preference";
+    tags: string[];
 };
 
 export type GenerationResult =
@@ -88,25 +105,39 @@ function buildPrompt(character: Character, personaSummary: string, candidates: C
         "刚才发生了这件事：",
         newContent,
         "",
-        `请你以 ${character.name} 的视角，判断这件事对你来说重不重要、情绪波动大不大，决定要不要把它记在心里。`,
+        `请你以 ${character.name} 的视角做两个完全独立的判断：`,
         "",
+        "【判断一】这件事对你来说重不重要、情绪波动大不大，决定要不要把它记在心里（shouldRecord）。",
         "判断标准（请严格把关，大部分日常对话都不需要记录）：",
         "- 只有真正重要的事件（纪念日、重大承诺、关系里程碑、深刻的误会或和解）才值得记录",
         "- 或者即使事情本身不算大，但让你情绪产生强烈波动（委屈、感动、愤怒、狂喜）的，也值得记录",
         "- 普通的日常寒暄、重复的话题、无关紧要的碎碎念，不要记录",
         "",
-        "如果你判断不需要记录，只输出（不要有任何其他文字）：",
-        '{"shouldRecord": false}',
+        "【判断二】这段内容里有没有透露出一个关于对方（用户）的持续性事实（fact）——",
+        "这和判断一完全独立：这件事可能不重要到需要记一条事件，但可能顺带提到了一个值得记住的事实；",
+        "也可能这件事很重要，但没有提到任何新事实。两边互不影响，各自诚实判断。",
+        "只有以下两类才算事实，不要把一次性的心情/状态当成事实：",
+        "- constant（恒定事实）：几乎不会变的信息，如生日、纪念日、籍贯、过敏源、血型",
+        "- preference（可变偏好）：大概率稳定但理论上可能因某次经历改变的信息，如忌口、喜欢的颜色、习惯、爱好",
+        "普通的一次性状态（今天很累、现在有点饿）不是事实，不要提取。没有新事实就不要输出 fact 字段。",
         "",
-        "如果你判断需要记录，只输出以下 JSON，不要输出任何多余文字、不要用 Markdown 代码块包裹：",
+        "只输出以下 JSON，不要输出任何多余文字、不要用 Markdown 代码块包裹。",
+        "两个判断都要给，即使 shouldRecord 是 false：",
         "{",
-        '  "shouldRecord": true,',
+        '  "shouldRecord": true 或 false,',
+        '  // 以下字段仅当 shouldRecord 为 true 时需要，为 false 时可省略：',
         '  "content": "用第三人称客观描述发生了什么，像在写事实记录",',
         '  "reflection": "这不是写日记，是你脑子里真实划过的念头，可以不完整、可以有口头禅、可以很短，像是你自己对自己说的话，不要写成正式的书面语或总结报告",',
         '  "importance": 0到10的数字（这件事本身有多重要，只管诚实打分，不用考虑门槛）,',
         '  "emotionIntensity": 0到10的数字（你的情绪波动有多强烈，只管诚实打分，不用考虑门槛）,',
         '  "relatedMemoryIds": ["如果这件事让你联想到了上面某条过去的记忆，填那条的 id；没有就填空数组"],',
-        '  "tags": ["1到4个简短关键词，方便以后检索"]',
+        '  "tags": ["1到4个简短关键词，方便以后检索"],',
+        '  // fact 字段独立于上面所有字段，没有提取到事实就完全不要出现这个字段：',
+        '  "fact": {',
+        '    "content": "用第三人称客观描述这个事实本身，如：她的生日是3月5日 / 她不吃香菜",',
+        '    "factKind": "constant 或 preference",',
+        '    "tags": ["1到3个简短关键词"]',
+        '  }',
         "}",
     ].join("\n");
 }
@@ -124,14 +155,37 @@ function parseModelOutput(raw: string): GenerationResult {
         return { ok: false, error: "模型输出不是一个 JSON 对象" };
     }
     const obj = parsed as Record<string, unknown>;
-    if (obj.shouldRecord !== true) {
-        return { ok: true, memory: { shouldRecord: false } };
-    }
     const clamp010 = (v: unknown): number => {
         const n = typeof v === "number" ? v : Number(v);
         if (Number.isNaN(n)) return 0;
         return Math.max(0, Math.min(10, n));
     };
+
+    // fact 是独立于 shouldRecord 的判断维度，不管事件判断结果是什么都要单独解析，
+    // 不能因为 shouldRecord 为 false 就把它一起丢掉。
+    const parseFact = (): ExtractedFact | undefined => {
+        const rawFact = obj.fact;
+        if (typeof rawFact !== "object" || rawFact === null) return undefined;
+        const factObj = rawFact as Record<string, unknown>;
+        const content = typeof factObj.content === "string" ? factObj.content.trim() : "";
+        const factKind = factObj.factKind === "constant" || factObj.factKind === "preference"
+            ? factObj.factKind
+            : undefined;
+        if (!content || !factKind) return undefined; // 字段不全：当作没有提取到，宁可漏判不要存半成品数据
+        return {
+            content,
+            factKind,
+            tags: Array.isArray(factObj.tags)
+                ? factObj.tags.filter((x): x is string => typeof x === "string").slice(0, 3)
+                : [],
+        };
+    };
+    const fact = parseFact();
+
+    if (obj.shouldRecord !== true) {
+        return { ok: true, memory: { shouldRecord: false, fact } };
+    }
+
     return {
         ok: true,
         memory: {
@@ -146,6 +200,7 @@ function parseModelOutput(raw: string): GenerationResult {
             tags: Array.isArray(obj.tags)
                 ? obj.tags.filter((x): x is string => typeof x === "string").slice(0, 4)
                 : [],
+            fact,
         },
     };
 }

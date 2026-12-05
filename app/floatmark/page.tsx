@@ -443,12 +443,15 @@ export default function FloatmarkHearthPage() {
             appendLog("生成失败: " + result.error);
             return;
         }
+        const factNote = result.memory.fact
+            ? `\n提取到事实：「${result.memory.fact.content}」（${result.memory.fact.factKind === "constant" ? "恒定事实" : "可变偏好"}）`
+            : "\n未提取到任何事实。";
         if (!result.memory.shouldRecord) {
-            appendLog("判断结果：不值得记录（这是正常情况，大部分日常对话都不该触发）。");
-            setSimulateResult("shouldRecord: false");
+            appendLog("判断结果：不值得记录（这是正常情况，大部分日常对话都不该触发）。" + factNote);
+            setSimulateResult("shouldRecord: false" + (result.memory.fact ? "\n\n" + JSON.stringify(result.memory.fact, null, 2) : ""));
             return;
         }
-        appendLog(`判断结果：值得记录 · 重要度 ${result.memory.importance} · 情绪强度 ${result.memory.emotionIntensity}`);
+        appendLog(`判断结果：值得记录 · 重要度 ${result.memory.importance} · 情绪强度 ${result.memory.emotionIntensity}` + factNote);
         setSimulateResult(JSON.stringify(result.memory, null, 2));
     }
 
